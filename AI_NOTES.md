@@ -4,6 +4,7 @@
 
 - **Tools:** Antigravity with Google **Gemini** models (a frontier Gemini model for architecture, implementation, refactors, and tests; a lighter Gemini model for smaller edits).
 - **Division:** I owned product priorities, architectural boundaries, repo rules (`AGENTS.md`), and verification bars; Antigravity drafted plans, code, refactors, and tests under my review.
+- **Pre-made Setup & DevEx:** The base environment setup and developer experience tooling (Docker/Compose scaffolding, debug/test overrides, `start.sh` / `test.sh` scripts, local devcontainer & VS Code formatting/debugging config, and agent setup/plugins) were pre-made beforehand so development time focused on Corner Roast's domain logic, architecture, and verification.
 
 ## Consequential Decision: Caching, the 5-Second Removal SLA & Multi-Replica Scaling
 
