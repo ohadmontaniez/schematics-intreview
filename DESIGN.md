@@ -21,7 +21,7 @@ Two Docker Compose services run the system: PostgreSQL 16 (`db`) and one contain
 ## 2. Key Decisions & Trade-Offs
 
 - **Lock-free RAM snapshot + SSE version push + `max-age=5` (`cache.py`, `service.py`, `Storefront.tsx`):** 150 published products serialize to ~60 KB of UTF-8 JSON. Serving pre-encoded bytes eliminates Postgres and serialization from the hot path, clears 1,000 req/s bursts, survives DB outages, and bounds HTTP staleness to `<= 5s`. Refreshes are serialized under `_write_lock` (preventing out-of-order swaps); public changes bump `version` (draft writes are ignored) and wake open tabs via O(1) per-loop SSE (`GET /api/products/events`), triggering a silent `/api/products?v=N` fetch without reload (closing an open detail modal with a notice if its item was removed). *Turned down:* per-request Postgres queries, constant client polling, and Redis in v1.
-- **Direct Postgres admin CRUD + Emergency Mode (`repository.py`, `service.py`, `Admin.tsx`):** Managers see drafts, internal fields, and immediate read-your-own-writes across create, edit, publish/unpublish, and permanent delete (`DELETE /api/admin/products/{id}`). During a DB outage, shoppers stay `200 OK` on RAM cache, admin reads fall back to cached catalog (`X-Emergency-Cached: 1`), and failed writes return `503 DB_UNAVAILABLE` prompting **Cancel (Keep Shop Running)** or **Stop Shop (Site Offline)** (`POST /api/admin/emergency/terminate` serves `503 SITE_OFFLINE` + `Cache-Control: no-store` and pushes an SSE `status` event until restored via `/restore`). *Turned down in v1:* cache-only "Soft Save" mutations to avoid DB/cache split-brain.
+- **Direct Postgres admin CRUD + Emergency Mode (`repository.py`, `service.py`, `Admin.tsx`):** Managers see drafts, internal fields, and immediate read-your-own-writes across create, edit, publish/unpublish, and permanent delete (`DELETE /api/admin/products/{id}`). **Emergency Mode** specifically addresses the case where Postgres is offline while the app keeps serving shoppers from RAM cache and still has to honor the 5s removal SLA: instead of automatically crashing or taking the storefront down on a failed admin submit (which looks like a bug and kills the whole shop even for non-urgent edits), failed writes return `503 DB_UNAVAILABLE` and open a warning popup letting the manager choose **Cancel (Keep Shop Running)** or **Stop Shop (Site Offline)** (`POST /api/admin/emergency/terminate` serves `503 SITE_OFFLINE` + `Cache-Control: no-store` and pushes an SSE `status` event until `/restore`; admin reads fall back to cached data with `X-Emergency-Cached: 1`). *Turned down in v1:* cache-only "Soft Save" mutations to avoid DB/cache split-brain.
 - **Strict DTO boundary on shared `SQLModel` bases (`common/`, `models/`, `models/dtos/`):** `ProductSimpleDto` physically omits `cost_cents`, `supplier`, `supplier_id`, `private_note`, and `is_published`. Shared `ProductBase`/`SupplierBase` avoid field duplication; `BaseDto` enforces `extra="forbid"` + trimming (overridden for passwords); explicit `sa_type=String` + `CheckConstraint` avoids Postgres `ENUM` drift. Normalized `suppliers` + inline combobox prevent supplier spelling drift.
 - **Two-service Compose, plain React/TS SPA, integer cents, server-backed sessions:** One-command startup (`./start.sh`), exact cent arithmetic, and random `HttpOnly` session tokens (`secrets.token_urlsafe(32)`, 8h TTL, `hmac.compare_digest`, logout revocation) sized for the single-manager brief.
 
@@ -33,19 +33,19 @@ Two Docker Compose services run the system: PostgreSQL 16 (`db`) and one contain
 
 | Scope | Subject | Tests | Verified Behavior / Live Metrics |
 |---|---|---:|---|
-| Client | Browsing & Privacy | 4 | Live-only catalog, filters, 404 drafts, empty/bad filters; API & `ProductSimpleDto` leak zero private fields |
-| Manager | Auth | 3 | 401 gating, case-insensitive email / exact password, forged/revoked/expired token rejection |
-| Manager | Products & Validation | 10 | Create/edit/publish/unpublish/delete, supplier dedupe/sort/clear, 6 invalid-input `422` guards |
-| Manager | Emergency Mode | 3 | Outage writes `503 DB_UNAVAILABLE`, cached admin read fallback, admin-only terminate & restore |
-| System | Startup, Models & Emergency | 4 | Idempotent 150-item seed, Postgres schema/DTO contracts, Stop Shop `503 SITE_OFFLINE` + SSE status push |
-| System | Cache & Resilience | 5 | 0 DB queries on reads & SSE, concurrent read/write safety, DB-outage survival, SSE push, `max-age <= 5` |
-| System | Stress (Live) | 5 | 10k calls/10s (>3k req/s avg); under ~3k req/s: hide ~200ms (<5s), add ~250ms (<60s); live SSE push ~11ms |
+| Client | Browsing & Privacy | 4 | Live-only catalog, filters, 404 drafts; zero private field leaks |
+| Manager | Auth | 3 | 401 gating, login rules, forged/revoked/expired token rejection |
+| Manager | Products & Validation | 10 | CRUD, publish/delete, supplier handling, `422` validation guards |
+| Manager | Emergency Mode | 3 | `503 DB_UNAVAILABLE` writes, cached fallback, terminate/restore |
+| System | Startup, Models & Emergency | 4 | 150-item seed, schema/DTO contracts, `503 SITE_OFFLINE` + SSE |
+| System | Cache & Resilience | 5 | 0 DB reads/SSE, concurrency, DB-drop survival, `max-age <= 5` |
+| System | Stress (Live) | 5 | >3k req/s burst; hide ~200ms (<5s), add ~250ms (<60s), SSE ~11ms |
 
 **Where it would struggle:**
-- **Multiple replicas & sessions:** In-process `CatalogCache`, SSE subscribers, and `AdminSessionStore` live in one container; sibling replicas would stay stale and wouldn't share sessions or offline state.
-- **SSE thundering herd:** Pushing `{"version": N}` causes all open tabs to fetch `/api/products?v=N` at once. Fine at 150 SKUs (~60 KB from RAM) and ~50 edits/day, and `?v=N` is CDN-cacheable so a CDN collapses the burst—without a CDN, very high open-tab counts would spike origin egress.
-- **Cold start during DB outage:** Cache survives mid-run DB drops, but restarting `app` while Postgres is down fails `lifespan`.
-- **Catalog growth (> 10k SKUs) & external photos:** Full-catalog rebuilds/responses need pagination; hotlinked Unsplash URLs rely on third-party uptime.
+- **Multiple replicas & sessions:** In-process cache, SSE, offline state, and sessions aren't shared across containers.
+- **SSE thundering herd:** Version pushes trigger concurrent `/api/products?v=N` fetches; CDN-cacheable, but high tab counts spike origin egress without one.
+- **Cold start during DB outage:** Cache survives mid-run DB drops, but restarting `app` with Postgres down fails startup.
+- **Catalog growth (> 10k SKUs) & external photos:** Full-catalog responses need pagination; hotlinked URLs depend on third-party uptime.
 
 ## 4. Left Out & Next With More Time
 
