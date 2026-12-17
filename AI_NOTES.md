@@ -31,6 +31,6 @@ I weighed the trade-offs against Corner Roast's scale (~150 products, ~50 edits/
 - **Changed** the test bar to time removals (<5s) and additions (<60s) live under 1,000+ req/s stress.
 
 ### 5. How I Verified the Result
-Ran `./test.sh` (**33/33 passing**) against the live 2-container stack:
+Ran `./test.sh` (**34/34 passing**) against the live 2-container stack:
 - **Zero-DB reads & Emergency Mode:** `0` SQL queries on public reads/SSE; storefront stayed `200 OK` on DB drop; admin reads fell back to cache; Stop Shop served `503 SITE_OFFLINE` + SSE status until restored.
 - **Burst & SLAs:** `10,000` live calls over `9.32s` (**3,050+ req/s** avg, `0` errors); under `~3,000 req/s`, unpublish hid in **~200ms** (`<5s`), new item went live in **~252ms** (`<60s`), and SSE pushed updates in **~11ms**.

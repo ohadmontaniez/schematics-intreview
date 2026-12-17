@@ -32,10 +32,10 @@ Total: **130 published** on the storefront, **20 unpublished** visible only to m
 
 ## Tests
 
-Runs all **33 automated tests** (`Client`, `Manager`, and `System`) against PostgreSQL (rolled back per test so dev data stays intact), including Emergency Mode outage checks and live 1,000 req/s burst & SLA verification:
+Runs all **34 automated tests** (`Client`, `Manager`, and `System`) against PostgreSQL (rolled back per test so dev data stays intact), including Emergency Mode outage checks and live 1,000 req/s burst & SLA verification:
 
 ```bash
-./test.sh          # Full suite (all 33 tests, ~15s)
+./test.sh          # Full suite (all 34 tests, ~15s)
 ./test.sh fast     # API, DTO, Emergency Mode, and resilience tests only (skips 10s stress test)
 ./test.sh stress   # Live 1,000 req/s burst, SLA, and live SSE tests only
 ```
