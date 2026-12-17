@@ -1,0 +1,8 @@
+services:
+  app:
+    volumes:
+      - ./backend:/app
+    command:
+      - sh
+      - -c
+      - (python -c 'import pytest, httpx' 2>/dev/null || (printf 'Preparing test runner...\n' >&2 && pip install -q --root-user-action=ignore --disable-pip-version-check --no-cache-dir -r requirements-dev.txt)) && pytest
